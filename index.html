@@ -140,6 +140,8 @@ textarea{min-height:90px;resize:vertical}
 .exrow .mini{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .exrow .mini label{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--muted);font-weight:600;min-width:0}
 .exrow .mini input{text-align:center;padding:8px 4px}
+.exin{display:flex;gap:6px;align-items:center;margin-bottom:8px}.exin input{flex:1;min-width:0}
+.attex{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}.attex b{font-size:.95rem}.attex .mini{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px}.attex .mini label{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--muted);font-weight:600;min-width:0}.attex .mini input{text-align:center;padding:8px 4px}
 .rpe{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
 .rpe button{min-height:46px;border-radius:10px;border:1.5px solid var(--line);background:var(--surface);color:var(--fg);font-weight:700}
 .rpe button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
@@ -289,7 +291,7 @@ const LEVELS=['Principiante','Intermedio','Avanzado'];
 const COLS=['routines','clients','sessions','measures','plans','exercises','boards','days','challenges'];
 const S={routines:[],clients:[],sessions:[],measures:[],plans:[],exercises:[],boards:[],days:[],challenges:[]};
 const got={}; let db=null, status='loading', slow=false, readOnly=false;
-let clientTab='sesiones', progEx=null, search='', calClient='', cFilter='';
+let clientTab='sesiones', progEx=null, progMode='weight', search='', calClient='', cFilter='';
 const SHIFTS=[['manana','Mañana'],['tarde','Tarde']];
 const shiftName=v=>v==='ambos'?'Mañana y tarde':(SHIFTS.find(x=>x[0]===v)||[])[1]||'';
 const inShift=(c,f)=>!f||c.shift===f||c.shift==='ambos';
@@ -456,7 +458,7 @@ function vClient(id){
       :'<div class="empty">Aún no hay entrenamientos apuntados.</div>';
   }else if(clientTab==='progreso'){
     const names=exerciseNames(id);
-    if(!names.length)body='<div class="empty">Cuando apuntes entrenamientos con peso, aquí verás cómo mejora en cada ejercicio.</div>';
+    if(!names.length)body='<div class="empty">Cuando apuntes reps o peso de un ejercicio, aquí verás cómo mejora.</div>';
     else{if(!progEx||!names.includes(progEx))progEx=names[0];
       body=`<label class="field"><span>Ejercicio</span><select id="progsel">${names.map(n=>`<option ${n===progEx?'selected':''}>${esc(n)}</option>`).join('')}</select></label><div class="card" id="progchart"></div>
       <h3 style="margin-top:8px">Mejores marcas</h3><div class="card">${prTable(id)}</div>`}
@@ -670,23 +672,27 @@ function planForm(ds,p){
 const norm=s=>(s||'').trim().toLowerCase();
 function exerciseNames(id){
   const m=new Map();
-  sessionsOf(id).forEach(s=>(s.exercises||[]).forEach(e=>{if(e.name&&num(e.weight)!=null&&!m.has(norm(e.name)))m.set(norm(e.name),e.name.trim())}));
+  sessionsOf(id).forEach(s=>(s.exercises||[]).forEach(e=>{if(e.name&&(num(e.weight)!=null||num(e.reps)!=null)&&!m.has(norm(e.name)))m.set(norm(e.name),e.name.trim())}));
   return [...m.values()];
 }
-function seriesFor(id,name){
+function seriesFor(id,name,k='weight'){
   const pts={};
-  sessionsOf(id).forEach(s=>(s.exercises||[]).forEach(e=>{const w=num(e.weight);if(norm(e.name)===norm(name)&&w!=null&&s.date)pts[s.date]=Math.max(pts[s.date]??-Infinity,w)}));
+  sessionsOf(id).forEach(s=>(s.exercises||[]).forEach(e=>{const w=num(e[k]);if(norm(e.name)===norm(name)&&w!=null&&s.date)pts[s.date]=Math.max(pts[s.date]??-Infinity,w)}));
   return Object.entries(pts).map(([x,y])=>({x,y})).sort((a,b)=>a.x.localeCompare(b.x));
 }
 function drawProgress(id){
   const el=document.getElementById('progchart');if(!el||!progEx)return;
-  const pts=seriesFor(id,progEx);
-  if(pts.length<2){el.innerHTML=`<span class="label">${esc(progEx)}</span><p class="muted">Solo hay un registro (${pts[0]?pts[0].y+' kg':''}). Con dos o más verás la gráfica.</p>`;return}
-  const diff=pts[pts.length-1].y-pts[0].y;
-  el.innerHTML=`<span class="row between"><span class="label">${esc(progEx)} · peso máximo (kg)</span><span class="chip ${diff>0?'ok':''}">${diff>0?'+':''}${+diff.toFixed(1)} kg</span></span>${lineChart(pts,'kg')}`;
+  const pw=seriesFor(id,progEx,'weight'),pr=seriesFor(id,progEx,'reps');
+  if(progMode==='weight'&&!pw.length)progMode='reps';else if(progMode==='reps'&&!pr.length)progMode='weight';
+  const pts=progMode==='reps'?pr:pw,u=progMode==='reps'?'reps':'kg';
+  const seg=pw.length&&pr.length?`<div class="seg" role="group" aria-label="Qué ver"><button type="button" data-act="prog-mode" data-id="weight" aria-pressed="${progMode==='weight'}">Peso</button><button type="button" data-act="prog-mode" data-id="reps" aria-pressed="${progMode==='reps'}">Repeticiones</button></div>`:'';
+  const f=v=>String(v).replace('.',',');
+  if(pts.length<2){el.innerHTML=`${seg}<span class="label">${esc(progEx)}</span><p class="muted">Solo hay un registro (${pts[0]?f(pts[0].y)+' '+u+' el '+esc(fmtDate(pts[0].x,{day:'numeric',month:'short'})):''}). Con dos días o más verás la gráfica.</p>`;return}
+  const diff=+(pts[pts.length-1].y-pts[0].y).toFixed(1);
+  el.innerHTML=`${seg}<span class="row between"><span class="label">${esc(progEx)} · ${progMode==='reps'?'repeticiones':'peso máximo (kg)'}</span><span class="chip ${diff>0?'ok':''}">${diff>0?'+':''}${f(diff)} ${u}</span></span>${lineChart(pts,u)}`;
 }
 function prTable(id){
-  return exerciseNames(id).map(n=>{const p=seriesFor(id,n);const best=p.reduce((a,b)=>b.y>=a.y?b:a);return `<div class="row between" style="padding:6px 0;border-bottom:1px solid var(--line)"><span>${esc(n)}</span><span class="num"><b>${best.y} kg</b> <span class="small muted">${esc(fmtDate(best.x,{day:'numeric',month:'short'}))}</span></span></div>`}).join('');
+  return exerciseNames(id).map(n=>{const pw=seriesFor(id,n,'weight'),p=pw.length?pw:seriesFor(id,n,'reps'),u=pw.length?'kg':'reps';const best=p.reduce((a,b)=>b.y>=a.y?b:a);return `<div class="row between" style="padding:6px 0;border-bottom:1px solid var(--line)"><span>${esc(n)}</span><span class="num"><b>${String(best.y).replace('.',',')} ${u}</b> <span class="small muted">${esc(fmtDate(best.x,{day:'numeric',month:'short'}))}</span></span></div>`}).join('');
 }
 function lineChart(pts,unit,goal){
   if(goal==null||isNaN(+goal))goal=null;else goal=+goal;
@@ -896,6 +902,7 @@ function homeTraining(){
   const b=(sh,l)=>{const n=attOf(t,sh).length;return `<button type="button" class="btn btn-big btn-primary" data-act="att-home" data-id="${sh}" style="justify-content:space-between"><span>${l}</span>${n?`<span class="chip" style="background:var(--surface);color:var(--accent)">${n} ✓</span>`:''}</button>`};
   return `<div class="stack" style="gap:10px"><span class="label">Entrenamiento de hoy</span>${dayTitleRow(t)}${tc}${boardThumbs(bs,true)}
     <p class="small muted" style="text-align:center;margin-top:-2px">Toca la foto para verla en grande o borrarla.</p>
+    ${dayExRow(t)}
     ${b('manana','Asistencia de mañana')}${b('tarde','Asistencia de tarde')}
     <label class="linkbtn" for="home-board2">📷 Añadir foto de otra pizarra</label><input id="home-board2" class="board-in" type="file" accept="image/*" data-date="${t}" hidden></div>`;
 }
@@ -923,14 +930,32 @@ async function migrateDays(){if(migDaysRunning)return;migDaysRunning=true;
   finally{migDaysRunning=false}}
 const dayTitle=ds=>{const d=S.days.find(x=>x.id===ds);return d&&d.title?d.title:''};
 const dayTitleRow=ds=>{const tt=dayTitle(ds);return `<div class="row between" style="gap:8px"><h2 style="margin:0;min-width:0" class="ellip">${tt?esc(tt):'<span class="muted">Sin nombre</span>'}</h2><button type="button" class="btn btn-ghost" style="min-height:40px;flex:none" data-act="day-name" data-id="${ds}">${tt?'Cambiar nombre':'Poner nombre'}</button></div>`};
-async function saveDayTitle(ds,title,photo,type,clear){
+async function saveDayTitle(ds,title,photo,type,clear,exs){
   const d=S.days.find(x=>x.id===ds);const rid=title?await linkRoutine(ds,title,photo,type):clear?null:(d&&d.routineId)||null;
   const doc={...(d||{}),date:ds,title:title||(clear?'':(d&&d.title)||''),routineId:rid||null,updatedAt:Date.now(),createdAt:d&&d.createdAt||Date.now()};delete doc.id;
   if(type!==undefined&&type!==null)doc.type=type;
+  if(Array.isArray(exs))doc.exercises=exs;
   if(!(await save('days',ds,doc)))return false;
   if(title)for(const x of sessionsOn(ds).filter(x=>x.shift&&(x.routineName!==title||x.routineId!==rid))){const dd={...x,routineName:title,routineId:rid||null};delete dd.id;await save('sessions',x.id,dd)}
   return true;
 }
+const dayExercises=ds=>{const d=S.days.find(x=>x.id===ds);return d&&Array.isArray(d.exercises)?d.exercises.filter(n=>n&&String(n).trim()):[]};
+const exInRow=(v='')=>`<div class="exin"><input class="nd-ex" value="${esc(v)}" list="ex-names" placeholder="Ej.: Sentadilla" autocomplete="off" aria-label="Nombre del ejercicio"><button type="button" class="btn btn-ghost" data-act="nd-ex-rm" aria-label="Quitar ejercicio" style="color:var(--danger);flex:none">${ic('close')}</button></div>`;
+const exInBox=list=>`<div id="nd-ex-list">${list.map(n=>exInRow(n)).join('')}</div>
+   <button type="button" class="btn btn-big" data-act="nd-ex-add">${ic('plus')} Registrar ejercicio</button>
+   <datalist id="ex-names">${library('ex').map(n=>`<option value="${esc(n)}">`).join('')}</datalist>`;
+function readExIn(){const seen=new Set(),out=[];document.querySelectorAll('#sheet .nd-ex').forEach(i=>{let v=i.value.trim().replace(/\s+/g,' ');if(!v)return;v=v.charAt(0).toUpperCase()+v.slice(1);const k=norm(v);if(seen.has(k))return;seen.add(k);const known=library('ex').find(n=>norm(n)===k);out.push(known||v)});return out}
+function addExIn(){const l=document.getElementById('nd-ex-list');if(!l)return;l.insertAdjacentHTML('beforeend',exInRow());const ins=l.querySelectorAll('.nd-ex');ins[ins.length-1].focus()}
+function dayExForm(ds){
+  openSheet('Registrar ejercicio',`<p class="muted">Escribe el ejercicio o elige uno que ya usaste. Al pasar asistencia podrás apuntar las repeticiones y el peso de cada persona.</p>
+   ${exInBox(dayExercises(ds).length?dayExercises(ds):[''])}
+   <button type="submit" class="btn btn-primary btn-big">Guardar</button>`,
+  async()=>{const exs=readExIn();const back=reopen;if(await saveDayTitle(ds,'',null,null,false,exs)){await rememberExercises(exs.map(name=>({name,kind:'ex'})));toast(exs.length?'Ejercicios guardados':'Ejercicios quitados');if(back)back();else{closeSheet();render()}}});
+  if(!dayExercises(ds).length)setTimeout(()=>document.querySelector('#sheet .nd-ex')?.focus(),50);
+}
+const dayExRow=ds=>{const xs=dayExercises(ds);return xs.length
+  ?`<div class="card" style="gap:6px"><span class="row between"><span class="label">Ejercicios registrados</span><button type="button" class="btn btn-ghost" style="min-height:36px" data-act="day-ex" data-id="${ds}">Cambiar</button></span><div class="row" style="gap:6px;flex-wrap:wrap">${xs.map(n=>`<span class="chip acc">${esc(n)}</span>`).join('')}</div></div>`
+  :`<button type="button" class="linkbtn" data-act="day-ex" data-id="${ds}">🏋️ Registrar ejercicio (opcional)</button>`};
 let newDayPhoto=null;
 function newDayForm(ds){
   newDayPhoto=null;const plan=plansOn(ds)[0];pdType=dayTypes(ds)[0]||null;
@@ -940,12 +965,15 @@ function newDayForm(ds){
    <div class="field"><span>Tipo (opcional)</span><div class="tpick" id="pd-types">${typePick()}</div></div>
    <div class="field"><span>Foto de la pizarra</span><div id="nd-prev"></div>
      <label class="btn btn-big" for="nd-photo" style="cursor:pointer" id="nd-photo-lbl">📷 Hacer o elegir foto</label><input id="nd-photo" type="file" accept="image/*" hidden></div>
+   <div class="field"><span>Ejercicio (opcional)</span>${exInBox(dayExercises(ds))}<small>Solo si quieres apuntar reps y peso de algún ejercicio. Si no, déjalo así.</small></div>
    <button type="submit" class="btn btn-primary btn-big">Guardar entrenamiento</button>`,
   async()=>{
     const name=fv('nd-name');if(!name){toast('Escribe el nombre del entrenamiento');document.getElementById('nd-name').focus();return}
     const rr=routineByName(name);if(!newDayPhoto&&rr&&(rr.photos||[]).length&&okImg(rr.photos[0]))newDayPhoto=rr.photos[0];
     if(!newDayPhoto){toast('Falta la foto de la pizarra');return}
-    if(!(await saveDayTitle(ds,name,newDayPhoto,pdType||(rr&&routineTypes(rr)[0])||null)))return;
+    const exs=readExIn();
+    if(!(await saveDayTitle(ds,name,newDayPhoto,pdType||(rr&&routineTypes(rr)[0])||null,false,exs)))return;
+    if(exs.length)await rememberExercises(exs.map(name=>({name,kind:'ex'})));
     if(await save('boards',uid(),{date:ds,photo:newDayPhoto,createdAt:Date.now()})){newDayPhoto=null;closeSheet();toast('Entrenamiento guardado');render()}
   },{saveLabel:'Guardar'});
   setTimeout(()=>document.getElementById('nd-name')?.focus(),50);
@@ -970,6 +998,7 @@ function trainingDay(ds){
    ${plan&&planTitle(plan)!==dayTitle(ds)?`<p class="muted small">Planificado: ${esc(planTitle(plan))}</p>`:''}
    ${bs.length?`${boardThumbs(bs)}${boardBtn(ds,'Añadir otra foto')}`
      :`<p class="muted">Haz una foto a la pizarra con el entrenamiento. No hace falta escribir los ejercicios.</p>${boardBtn(ds,'Foto de la pizarra',true)}`}
+   ${dayExRow(ds)}
    ${bs.length||nm||nt?`<button type="button" class="btn btn-primary btn-big" data-act="att-menu" data-id="${ds}">${ic('users')} Asistencia a la clase</button>
      ${nm||nt?`<p class="small muted" style="text-align:center">Mañana: ${nm} · Tarde: ${nt}</p>`:''}`:''}`,
   closeSheet,{saveLabel:'Cerrar',info:true});
@@ -987,8 +1016,9 @@ let att=null;
 const nameKey=t=>String(t||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 function attForm(ds,sh){
   const ex=new Map(attOf(ds,sh).map(x=>[x.clientId,x]));
-  att={ds,sh,ex,sel:new Set(ex.keys()),score:{},note:{},f:sh,q:''};
-  ex.forEach((x,cid)=>{att.score[cid]=x.score||null;att.note[cid]=x.notes||''});
+  att={ds,sh,ex,sel:new Set(ex.keys()),score:{},note:{},exv:{},exs:dayExercises(ds),f:sh,q:''};
+  ex.forEach((x,cid)=>{att.score[cid]=x.score||null;att.note[cid]=x.notes||'';
+    const m={};att.exs.forEach(n=>{const e=(x.exercises||[]).find(e=>norm(e.name)===norm(n));if(e)m[norm(n)]={reps:e.reps??'',weight:e.weight??''}});att.exv[cid]=m});
   attStep1();
 }
 function attPeople(){
@@ -1012,28 +1042,39 @@ function attStep1(){
 function attCount(){const b=document.getElementById('att-next');if(b)b.textContent=att.sel.size?`Siguiente (${att.sel.size})`:(att.ex.size?'Guardar':'Siguiente')}
 function attStep2(){
   const people=attPeople().filter(c=>att.sel.has(c.id));
-  openSheet('Notas del entreno',`<p class="muted">Paso 2 de 2 · Ponle a cada uno una nota del 1 al 10. El comentario es opcional.</p>
+  const exHtml=cid=>att.exs.map(n=>{const v=(att.exv[cid]||{})[norm(n)]||{};return `<div class="attex" data-ex="${esc(n)}"><b>${esc(n)}</b><div class="mini"><label>Repeticiones<input data-k="reps" value="${esc(v.reps??'')}" inputmode="numeric" placeholder="—"></label><label>Peso (kg)<input data-k="weight" value="${esc(v.weight!=null&&v.weight!==''?String(v.weight).replace('.',','):'')}" inputmode="decimal" placeholder="—"></label></div></div>`}).join('');
+  openSheet('Notas del entreno',`<p class="muted">Paso 2 de 2 · Ponle a cada uno una nota del 1 al 10. ${att.exs.length?'Apunta también las reps y el peso si quieres. ':''}El comentario es opcional.</p>
    <div class="list">${people.map(c=>`<div class="card att-rate" data-cid="${esc(c.id)}"><div class="row" style="gap:12px">${avatar(c)}<b class="ellip" style="min-width:0">${esc(c.name)}</b></div>
      <div class="scores" style="margin-top:10px">${[1,2,3,4,5,6,7,8,9,10].map(n=>`<button type="button" data-act="att-score" data-id="${n}" aria-pressed="${att.score[c.id]===n}">${n}</button>`).join('')}</div>
+     ${exHtml(c.id)}
      <input class="att-note" style="margin-top:8px" value="${esc(att.note[c.id]||'')}" placeholder="Comentario (opcional)" aria-label="Comentario sobre ${esc(c.name)}"></div>`).join('')}</div>
    <button type="submit" class="btn btn-primary btn-big">Guardar asistencia</button>
    <button type="button" class="btn btn-big" data-act="att-back">Atrás</button>`,
   ()=>{attReadRates();saveAtt()},{saveLabel:'Guardar'});
 }
-function attReadRates(){document.querySelectorAll('#sheet .att-rate').forEach(el=>{const cid=el.dataset.cid,sc=el.querySelector('[data-act=att-score][aria-pressed="true"]');att.score[cid]=sc?+sc.dataset.id:null;att.note[cid]=el.querySelector('.att-note').value.trim()})}
+function attReadRates(){document.querySelectorAll('#sheet .att-rate').forEach(el=>{const cid=el.dataset.cid,sc=el.querySelector('[data-act=att-score][aria-pressed="true"]');att.score[cid]=sc?+sc.dataset.id:null;att.note[cid]=el.querySelector('.att-note').value.trim();
+  const m={};el.querySelectorAll('.attex').forEach(b=>{m[norm(b.dataset.ex)]={reps:b.querySelector('[data-k=reps]').value.trim(),weight:b.querySelector('[data-k=weight]').value.trim()}});att.exv[cid]=m})}
 function attFilter(){if(!att)return;const q=nameKey(att.q);let n=0;
   document.querySelectorAll('#att-list [data-act=att-toggle]').forEach(b=>{const sh=b.dataset.shift;const show=(!q||b.dataset.name.includes(q))&&(!att.f||sh===att.f||sh==='ambos');b.hidden=!show;if(show)n++});
   const none=document.getElementById('att-none');if(none){none.style.display=n>0?'none':'';none.textContent=q?'Nadie con ese nombre en este filtro.':'No hay nadie en este horario.'}}
 document.addEventListener('input',e=>{if(e.target.id==='nd-name'&&document.getElementById('pd-types')){pdAutoType();return}
   if(e.target.id==='pd-other'&&e.target.value.trim()&&pdType){pdType=null;document.querySelectorAll('#pd-types button').forEach(b=>b.setAttribute('aria-pressed','false'))}
   if(e.target.id!=='att-q'||!att)return;att.q=e.target.value;attFilter()});
+function attExercises(x,cid){
+  const old=(x&&x.exercises)||[],v=att.exv[cid];
+  if(!att.exs.length||!v)return old;
+  const keys=new Set(att.exs.map(norm));
+  const kept=old.filter(e=>!keys.has(norm(e.name)));
+  const add=[];att.exs.forEach(n=>{const r=v[norm(n)];if(!r)return;const reps=String(r.reps||'').trim(),w=num(r.weight);if(!reps&&w==null)return;add.push({name:n,kind:'ex',sets:'',reps,weight:w,block:0})});
+  return [...kept,...add];
+}
 async function saveAtt(){
   const {ds,sh,ex,sel}=att;
   const plan=plansOn(ds)[0],rn=dayTitle(ds)||(plan?planTitle(plan):'Clase de '+(sh==='manana'?'mañana':'tarde'));
   let ok=true;
   for(const cid of sel){const x=ex.get(cid);
     const d={...(x||{}),clientId:cid,date:ds,shift:sh,duration:'60',score:att.score[cid]||null,notes:att.note[cid]||'',
-      routineId:(S.days.find(y=>y.id===ds)||{}).routineId||(x?x.routineId||null:(plan&&plan.routineId)||null),routineName:dayTitle(ds)||(x&&x.routineName)||rn,planId:x&&x.planId||(plan&&plan.id)||null,exercises:x&&x.exercises||[],createdAt:x&&x.createdAt||Date.now(),updatedAt:Date.now()};
+      routineId:(S.days.find(y=>y.id===ds)||{}).routineId||(x?x.routineId||null:(plan&&plan.routineId)||null),routineName:dayTitle(ds)||(x&&x.routineName)||rn,planId:x&&x.planId||(plan&&plan.id)||null,exercises:attExercises(x,cid),createdAt:x&&x.createdAt||Date.now(),updatedAt:Date.now()};
     delete d.id;ok=(await save('sessions',x?x.id:uid(),d))&&ok}
   for(const [cid,x] of ex)if(!sel.has(cid))ok=(await remove('sessions',x.id))&&ok;
   const n=sel.size;
@@ -1517,6 +1558,10 @@ document.addEventListener('click',async e=>{
     case 'r-photo-view':{const u=(rDraft&&rDraft.photos||[])[+id];showImage(u,`<button type="button" class="btn btn-big" style="flex:1;color:var(--danger)" data-act="r-photo-del" data-id="${id}">Borrar foto</button>`);break}
     case 'r-photo-del':askConfirm('¿Borrar esta foto?','Se quitará la foto de la pizarra de esta rutina al guardar.','Sí, eliminar',async()=>{if(rDraft&&rDraft.photos){rDraft.photos=rDraft.photos.filter((_,i)=>i!==+id);drawRoutinePhotos()}closeConfirm()});break;
     case 'day-name':dayNameForm(id);break;
+    case 'day-ex':dayExForm(id);break;
+    case 'nd-ex-add':addExIn();break;
+    case 'nd-ex-rm':a.closest('.exin').remove();break;
+    case 'prog-mode':progMode=id;drawProgress(route().id);break;
     case 'att-toggle':{if(!att)break;const on=a.getAttribute('aria-pressed')!=='true';a.setAttribute('aria-pressed',String(on));a.querySelector('.tick').textContent=on?'✓':'';if(on)att.sel.add(id);else att.sel.delete(id);attCount();break}
     case 'att-back':if(att){attReadRates();attStep1()}break;
     case 'attf':if(att){att.f=id;a.parentElement.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===a)));attFilter()}break;
