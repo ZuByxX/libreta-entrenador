@@ -132,6 +132,7 @@ textarea{min-height:90px;resize:vertical}
 .exrow .mini input{text-align:center;padding:8px 4px}
 .exin{display:flex;gap:6px;align-items:center;margin-bottom:8px}.exin input{flex:1;min-width:0}
 .attex{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}.attex b{font-size:.95rem}.attex .mini{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px}.attex .mini label{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--muted);font-weight:600;min-width:0}.attex .mini input{text-align:center;padding:8px 4px}
+.cdpick button{--th:175}
 .rpe{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
 .rpe button{min-height:46px;border-radius:10px;border:1.5px solid var(--line);background:var(--surface);color:var(--fg);font-weight:700}
 .rpe button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
@@ -396,17 +397,19 @@ function vClient(id){
   const c=byId('clients',id);
   if(!c)return `<button class="back" data-go="clientes">${ic('back')} ${WP()}</button><div class="empty">Este ${ws()} ya no existe.</div>`;
   const rt=byId('routines',c.routineId), ss=sessionsOf(id), a=age(c.birth);
-  const tabs=[['sesiones','Entrenos'],...(exerciseNames(id).length?[['progreso','Progreso']]:[]),['medidas','Peso'],['ficha','Ficha']];
+  const tabs=[['sesiones','Entrenos'],...(exerciseNames(id).length||cardioNames(id).length?[['progreso','Progreso']]:[]),['medidas','Peso'],['ficha','Ficha']];
   let body='';
   if(clientTab==='sesiones'){
     body=ss.length?`<div class="list">${ss.map(s=>`<button class="card" data-act="edit-session" data-id="${esc(s.id)}"><span class="row between"><b>${esc(fmtDate(s.date,{weekday:'short',day:'numeric',month:'short'}))}</b>${s.score?`<span class="chip acc">Nota ${esc(s.score)}/10</span>`:s.rpe?`<span class="chip">Esfuerzo ${esc(s.rpe)}/10</span>`:''}</span><span class="small muted">${esc(s.routineName||'Sesión libre')}${s.shift?' · '+(s.shift==='manana'?'mañana':'tarde'):''}${boardsOn(s.date).length?' · 📷':''}</span>${(s.exercises||[]).filter(e=>e.name).slice(0,4).map(exLine).join('')}${s.notes?`<span class="small">“${esc(s.notes)}”</span>`:''}</button>`).join('')}</div>`
       :'<div class="empty">Aún no hay entrenamientos apuntados.</div>';
   }else if(clientTab==='progreso'){
-    const names=exerciseNames(id);
-    if(!names.length)body='<div class="empty">Cuando apuntes reps o peso de un ejercicio, aquí verás cómo mejora.</div>';
-    else{if(!progEx||!names.includes(progEx))progEx=names[0];
-      body=`<label class="field"><span>Ejercicio</span><select id="progsel">${names.map(n=>`<option ${n===progEx?'selected':''}>${esc(n)}</option>`).join('')}</select></label><div class="card" id="progchart"></div>
-      <h3 style="margin-top:8px">Mejores marcas</h3><div class="card">${prTable(id)}</div>`}
+    const names=exerciseNames(id),cn=cardioNames(id),all=[...names,...cn.map(n=>'c:'+n)];
+    if(!all.length)body='<div class="empty">Cuando apuntes reps, peso o tiempos de cardio, aquí verás cómo mejora.</div>';
+    else{if(!progEx||!all.includes(progEx))progEx=all[0];
+      const opt=(v,l)=>`<option value="${esc(v)}" ${v===progEx?'selected':''}>${esc(l)}</option>`;
+      body=`<label class="field"><span>¿Qué quieres ver?</span><select id="progsel">${names.length?`<optgroup label="Ejercicios">${names.map(n=>opt(n,n)).join('')}</optgroup>`:''}${cn.length?`<optgroup label="Cardio">${cn.map(n=>opt('c:'+n,n)).join('')}</optgroup>`:''}</select></label><div class="card" id="progchart"></div>
+      ${names.length?`<h3 style="margin-top:8px">Mejores marcas · ejercicios</h3><div class="card">${prTable(id)}</div>`:''}
+      ${cn.length?`<h3 style="margin-top:8px">Mejores tiempos · cardio</h3><div class="card">${cardioPrTable(id)}</div>`:''}`}
   }else if(clientTab==='medidas'){
     const ms=measuresOf(id);
     body=`${weightPanel(c)}
@@ -617,16 +620,32 @@ function planForm(ds,p){
 const norm=s=>(s||'').trim().toLowerCase();
 function exerciseNames(id){
   const m=new Map();
-  sessionsOf(id).forEach(s=>(s.exercises||[]).forEach(e=>{if(e.name&&(num(e.weight)!=null||num(e.reps)!=null)&&!m.has(norm(e.name)))m.set(norm(e.name),e.name.trim())}));
+  sessionsOf(id).forEach(s=>(s.exercises||[]).forEach(e=>{if(e.name&&e.kind!=='cardio'&&(num(e.weight)!=null||num(e.reps)!=null)&&!m.has(norm(e.name)))m.set(norm(e.name),e.name.trim())}));
   return [...m.values()];
 }
 function seriesFor(id,name,k='weight'){
   const pts={};
-  sessionsOf(id).forEach(s=>(s.exercises||[]).forEach(e=>{const w=num(e[k]);if(norm(e.name)===norm(name)&&w!=null&&s.date)pts[s.date]=Math.max(pts[s.date]??-Infinity,w)}));
+  sessionsOf(id).forEach(s=>(s.exercises||[]).forEach(e=>{const w=num(e[k]);if(norm(e.name)===norm(name)&&(k==='secs')===(e.kind==='cardio')&&w!=null&&s.date)pts[s.date]=k==='secs'?Math.min(pts[s.date]??Infinity,w):Math.max(pts[s.date]??-Infinity,w)}));
   return Object.entries(pts).map(([x,y])=>({x,y})).sort((a,b)=>a.x.localeCompare(b.x));
+}
+function cardioNames(id){
+  const m=new Map();
+  sessionsOf(id).forEach(s=>(s.exercises||[]).forEach(e=>{if(e.name&&e.kind==='cardio'&&num(e.secs)!=null&&!m.has(norm(e.name)))m.set(norm(e.name),e.name.trim())}));
+  return [...m.values()];
+}
+const fmtSecs=v=>{v=Math.round(v);const neg=v<0;v=Math.abs(v);return (neg?'-':'')+Math.floor(v/60)+':'+String(v%60).padStart(2,'0')};
+function cardioPrTable(id){
+  return cardioNames(id).map(n=>{const p=seriesFor(id,n,'secs');const best=p.reduce((a,b)=>b.y<=a.y?b:a);return `<div class="row between" style="padding:6px 0;border-bottom:1px solid var(--line)"><span>${esc(n)}</span><span class="num"><b>${fmtSecs(best.y)} min</b> <span class="small muted">${esc(fmtDate(best.x,{day:'numeric',month:'short'}))}</span></span></div>`}).join('');
+}
+function drawCardio(el,name,id){
+  const pts=seriesFor(id,name,'secs');
+  if(pts.length<2){el.innerHTML=`<span class="label">${esc(name)} · tiempo</span><p class="muted">Solo hay un registro (${pts[0]?fmtSecs(pts[0].y)+' min el '+esc(fmtDate(pts[0].x,{day:'numeric',month:'short'})):''}). Con dos días o más verás la gráfica.</p>`;return}
+  const diff=pts[pts.length-1].y-pts[0].y;
+  el.innerHTML=`<span class="row between"><span class="label">${esc(name)} · tiempo (min)</span><span class="chip ${diff<0?'ok':''}">${diff<0?'−'+fmtSecs(-diff)+' más rápido':diff>0?'+'+fmtSecs(diff)+' más lento':'Igual'}</span></span>${lineChart(pts.map(p=>({x:p.x,y:p.y/60})),'min',null,v=>fmtSecs(v*60))}<p class="small muted">Cuanto más baja la línea, más rápido.</p>`;
 }
 function drawProgress(id){
   const el=document.getElementById('progchart');if(!el||!progEx)return;
+  if(progEx.startsWith('c:')){drawCardio(el,progEx.slice(2),id);return}
   const pw=seriesFor(id,progEx,'weight'),pr=seriesFor(id,progEx,'reps');
   if(progMode==='weight'&&!pw.length)progMode='reps';else if(progMode==='reps'&&!pr.length)progMode='weight';
   const pts=progMode==='reps'?pr:pw,u=progMode==='reps'?'reps':'kg';
@@ -639,15 +658,15 @@ function drawProgress(id){
 function prTable(id){
   return exerciseNames(id).map(n=>{const pw=seriesFor(id,n,'weight'),p=pw.length?pw:seriesFor(id,n,'reps'),u=pw.length?'kg':'reps';const best=p.reduce((a,b)=>b.y>=a.y?b:a);return `<div class="row between" style="padding:6px 0;border-bottom:1px solid var(--line)"><span>${esc(n)}</span><span class="num"><b>${String(best.y).replace('.',',')} ${u}</b> <span class="small muted">${esc(fmtDate(best.x,{day:'numeric',month:'short'}))}</span></span></div>`}).join('');
 }
-function lineChart(pts,unit,goal){
+function lineChart(pts,unit,goal,fy){
   if(goal==null||isNaN(+goal))goal=null;else goal=+goal;
   const W=400,H=230,L=40,R=14,T=24,B=30;
   const xs=pts.map(p=>dt(p.x).getTime()),ys=pts.map(p=>p.y);
   let x0=Math.min(...xs),x1=Math.max(...xs);if(x0===x1){x0-=864e5;x1+=864e5}
-  let lo=Math.min(...ys,...(goal!=null?[goal]:[])),hi=Math.max(...ys,...(goal!=null?[goal]:[]));const pad=Math.max((hi-lo)*.15,1);lo=Math.floor(lo-pad);hi=Math.ceil(hi+pad);
+  let lo=Math.min(...ys,...(goal!=null?[goal]:[])),hi=Math.max(...ys,...(goal!=null?[goal]:[]));const pad=Math.max((hi-lo)*.15,fy?.5:1);lo=Math.floor(lo-pad);hi=Math.ceil(hi+pad);
   const step=niceStep((hi-lo)/4);lo=Math.floor(lo/step)*step;hi=Math.ceil(hi/step)*step;
   const sx=x=>L+(x-x0)/(x1-x0)*(W-L-R), sy=y=>T+(hi-y)/(hi-lo)*(H-T-B);
-  let g='';for(let v=lo;v<=hi+1e-9;v+=step){g+=`<line x1="${L}" x2="${W-R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--line)" stroke-width="1"/><text x="${L-8}" y="${sy(v)+4}" text-anchor="end" font-size="12" fill="var(--muted)">${+v.toFixed(1)}</text>`}
+  let g='';for(let v=lo;v<=hi+1e-9;v+=step){g+=`<line x1="${L}" x2="${W-R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--line)" stroke-width="1"/><text x="${L-8}" y="${sy(v)+4}" text-anchor="end" font-size="12" fill="var(--muted)">${fy?fy(v):+v.toFixed(1)}</text>`}
   const line=pts.map((p,i)=>`${i?'L':'M'}${sx(xs[i]).toFixed(1)},${sy(p.y).toFixed(1)}`).join('');
   const area=line+`L${sx(xs[xs.length-1]).toFixed(1)},${H-B}L${sx(xs[0]).toFixed(1)},${H-B}Z`;
   const last=pts.length-1;
@@ -656,7 +675,7 @@ function lineChart(pts,unit,goal){
    ${goal!=null?`<line x1="${L}" x2="${W-R}" y1="${sy(goal)}" y2="${sy(goal)}" stroke="var(--ok)" stroke-width="2" stroke-dasharray="7 6"/><text x="${L+6}" y="${sy(goal)-7}" font-size="12" font-weight="700" fill="var(--ok)">Objetivo ${String(goal).replace('.',',')} ${unit}</text>`:''}
    <path d="${area}" fill="var(--accent)" opacity=".12"/><path d="${line}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
    ${pts.map((p,i)=>`<circle cx="${sx(xs[i])}" cy="${sy(p.y)}" r="${i===last?6:3.5}" fill="${i===last?'var(--accent)':'var(--surface)'}" stroke="var(--accent)" stroke-width="2"/>`).join('')}
-   <text x="${Math.min(sx(xs[last]),W-R)}" y="${sy(pts[last].y)-12}" text-anchor="end" font-size="14" font-weight="700" fill="var(--fg)">${String(pts[last].y).replace('.',',')} ${unit}</text>
+   <text x="${Math.min(sx(xs[last]),W-R)}" y="${sy(pts[last].y)-12}" text-anchor="end" font-size="14" font-weight="700" fill="var(--fg)">${fy?fy(pts[last].y):String(pts[last].y).replace('.',',')} ${unit}</text>
    ${lab(0,'start')}${lab(last,'end')}</svg>`;
 }
 function niceStep(r){const p=Math.pow(10,Math.floor(Math.log10(r||1)));const f=r/p;return (f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*p}
@@ -841,7 +860,7 @@ function homeTraining(){
   const b=(sh,l)=>{const n=attOf(t,sh).length;return `<button type="button" class="btn btn-big btn-primary" data-act="att-home" data-id="${sh}" style="justify-content:space-between"><span>${l}</span>${n?`<span class="chip" style="background:var(--surface);color:var(--accent)">${n} ✓</span>`:''}</button>`};
   return `<div class="stack" style="gap:10px"><span class="label">Entrenamiento de hoy</span>${dayTitleRow(t)}${tc}${boardThumbs(bs,true)}
     <p class="small muted" style="text-align:center;margin-top:-2px">Toca la foto para verla en grande o borrarla.</p>
-    ${dayExRow(t)}
+    ${dayExRow(t)}${dayCardioRow(t)}
     ${b('manana','Asistencia de mañana')}${b('tarde','Asistencia de tarde')}
     <label class="linkbtn" for="home-board2">📷 Añadir foto de otra pizarra</label><input id="home-board2" class="board-in" type="file" accept="image/*" data-date="${t}" hidden></div>`;
 }
@@ -869,11 +888,12 @@ async function migrateDays(){if(migDaysRunning)return;migDaysRunning=true;
   finally{migDaysRunning=false}}
 const dayTitle=ds=>{const d=S.days.find(x=>x.id===ds);return d&&d.title?d.title:''};
 const dayTitleRow=ds=>{const tt=dayTitle(ds);return `<div class="row between" style="gap:8px"><h2 style="margin:0;min-width:0" class="ellip">${tt?esc(tt):'<span class="muted">Sin nombre</span>'}</h2><button type="button" class="btn btn-ghost" style="min-height:40px;flex:none" data-act="day-name" data-id="${ds}">${tt?'Cambiar nombre':'Poner nombre'}</button></div>`};
-async function saveDayTitle(ds,title,photo,type,clear,exs){
+async function saveDayTitle(ds,title,photo,type,clear,exs,cardio){
   const d=S.days.find(x=>x.id===ds);const rid=title?await linkRoutine(ds,title,photo,type):clear?null:(d&&d.routineId)||null;
   const doc={...(d||{}),date:ds,title:title||(clear?'':(d&&d.title)||''),routineId:rid||null,updatedAt:Date.now(),createdAt:d&&d.createdAt||Date.now()};delete doc.id;
   if(type!==undefined&&type!==null)doc.type=type;
   if(Array.isArray(exs))doc.exercises=exs;
+  if(Array.isArray(cardio))doc.cardio=cardio;
   if(!(await save('days',ds,doc)))return false;
   if(title)for(const x of sessionsOn(ds).filter(x=>x.shift&&(x.routineName!==title||x.routineId!==rid))){const dd={...x,routineName:title,routineId:rid||null};delete dd.id;await save('sessions',x.id,dd)}
   return true;
@@ -895,6 +915,21 @@ function dayExForm(ds){
 const dayExRow=ds=>{const xs=dayExercises(ds);return xs.length
   ?`<div class="card" style="gap:6px"><span class="row between"><span class="label">Ejercicios registrados</span><button type="button" class="btn btn-ghost" style="min-height:36px" data-act="day-ex" data-id="${ds}">Cambiar</button></span><div class="row" style="gap:6px;flex-wrap:wrap">${xs.map(n=>`<span class="chip acc">${esc(n)}</span>`).join('')}</div></div>`
   :`<button type="button" class="linkbtn" data-act="day-ex" data-id="${ds}">🏋️ Registrar ejercicio (opcional)</button>`};
+const CARDIO_DAY=['Ovejero','Cuestas','Árboles'];
+const dayCardio=ds=>{const d=S.days.find(x=>x.id===ds);return d&&Array.isArray(d.cardio)?d.cardio.filter(n=>n&&String(n).trim()):[]};
+const cardioPick=sel=>`<div class="tpick cdpick" id="cd-pick">${[...new Set([...CARDIO_DAY,...sel])].map(n=>`<button type="button" data-act="cd-pick" data-id="${esc(n)}" aria-pressed="${sel.includes(n)}">🏃 ${esc(n)}</button>`).join('')}</div>`;
+const cardioBox=sel=>sel.length?cardioPick(sel)
+  :`<div id="cd-box"><button type="button" class="btn btn-big" data-act="cd-open">🏃 Apuntar cardio</button></div>`;
+const readCardio=()=>[...document.querySelectorAll('#sheet [data-act=cd-pick][aria-pressed="true"]')].map(b=>b.dataset.id);
+function dayCardioForm(ds){
+  openSheet('Apuntar cardio',`<p class="muted">Elige el cardio de hoy. Al pasar asistencia podrás apuntar el tiempo de cada persona.</p>
+   ${cardioPick(dayCardio(ds))}
+   <button type="submit" class="btn btn-primary btn-big">Guardar</button>`,
+  async()=>{const cd=readCardio();const back=reopen;if(await saveDayTitle(ds,'',null,null,false,undefined,cd)){toast(cd.length?'Cardio guardado':'Cardio quitado');if(back)back();else{closeSheet();render()}}});
+}
+const dayCardioRow=ds=>{const xs=dayCardio(ds);return xs.length
+  ?`<div class="card" style="gap:6px"><span class="row between"><span class="label">Cardio</span><button type="button" class="btn btn-ghost" style="min-height:36px" data-act="day-cardio" data-id="${ds}">Cambiar</button></span><div class="row" style="gap:6px;flex-wrap:wrap">${xs.map(n=>`<span class="chip acc">🏃 ${esc(n)}</span>`).join('')}</div></div>`
+  :`<button type="button" class="linkbtn" data-act="day-cardio" data-id="${ds}">🏃 Apuntar cardio (opcional)</button>`};
 let newDayPhoto=null;
 function newDayForm(ds){
   newDayPhoto=null;const plan=plansOn(ds)[0];pdType=dayTypes(ds)[0]||null;
@@ -905,13 +940,14 @@ function newDayForm(ds){
    <div class="field"><span>Foto de la pizarra</span><div id="nd-prev"></div>
      <label class="btn btn-big" for="nd-photo" style="cursor:pointer" id="nd-photo-lbl">📷 Hacer o elegir foto</label><input id="nd-photo" type="file" accept="image/*" hidden></div>
    <div class="field"><span>Ejercicio (opcional)</span>${exInBox(dayExercises(ds))}<small>Solo si quieres apuntar reps y peso de algún ejercicio. Si no, déjalo así.</small></div>
+   <div class="field"><span>Cardio (opcional)</span>${cardioBox(dayCardio(ds))}<small>Solo si quieres apuntar el tiempo de cada uno.</small></div>
    <button type="submit" class="btn btn-primary btn-big">Guardar entrenamiento</button>`,
   async()=>{
     const name=fv('nd-name');if(!name){toast('Escribe el nombre del entrenamiento');document.getElementById('nd-name').focus();return}
     const rr=routineByName(name);if(!newDayPhoto&&rr&&(rr.photos||[]).length&&okImg(rr.photos[0]))newDayPhoto=rr.photos[0];
     if(!newDayPhoto){toast('Falta la foto de la pizarra');return}
-    const exs=readExIn();
-    if(!(await saveDayTitle(ds,name,newDayPhoto,pdType||(rr&&routineTypes(rr)[0])||null,false,exs)))return;
+    const exs=readExIn(),cd=readCardio();
+    if(!(await saveDayTitle(ds,name,newDayPhoto,pdType||(rr&&routineTypes(rr)[0])||null,false,exs,cd)))return;
     if(exs.length)await rememberExercises(exs.map(name=>({name,kind:'ex'})));
     if(await save('boards',uid(),{date:ds,photo:newDayPhoto,createdAt:Date.now()})){newDayPhoto=null;closeSheet();toast('Entrenamiento guardado');render()}
   },{saveLabel:'Guardar'});
@@ -937,7 +973,7 @@ function trainingDay(ds){
    ${plan&&planTitle(plan)!==dayTitle(ds)?`<p class="muted small">Planificado: ${esc(planTitle(plan))}</p>`:''}
    ${bs.length?`${boardThumbs(bs)}${boardBtn(ds,'Añadir otra foto')}`
      :`<p class="muted">Haz una foto a la pizarra con el entrenamiento. No hace falta escribir los ejercicios.</p>${boardBtn(ds,'Foto de la pizarra',true)}`}
-   ${dayExRow(ds)}
+   ${dayExRow(ds)}${dayCardioRow(ds)}
    ${bs.length||nm||nt?`<button type="button" class="btn btn-primary btn-big" data-act="att-menu" data-id="${ds}">${ic('users')} Asistencia a la clase</button>
      ${nm||nt?`<p class="small muted" style="text-align:center">Mañana: ${nm} · Tarde: ${nt}</p>`:''}`:''}`,
   closeSheet,{saveLabel:'Cerrar',info:true});
@@ -955,9 +991,10 @@ let att=null;
 const nameKey=t=>String(t||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 function attForm(ds,sh){
   const ex=new Map(attOf(ds,sh).map(x=>[x.clientId,x]));
-  att={ds,sh,ex,sel:new Set(ex.keys()),score:{},note:{},exv:{},exs:dayExercises(ds),f:sh,q:''};
+  att={ds,sh,ex,sel:new Set(ex.keys()),score:{},note:{},exv:{},exs:dayExercises(ds),cv:{},cds:dayCardio(ds),f:sh,q:''};
   ex.forEach((x,cid)=>{att.score[cid]=x.score||null;att.note[cid]=x.notes||'';
-    const m={};att.exs.forEach(n=>{const e=(x.exercises||[]).find(e=>norm(e.name)===norm(n));if(e)m[norm(n)]={reps:e.reps??'',weight:e.weight??''}});att.exv[cid]=m});
+    const m={};att.exs.forEach(n=>{const e=(x.exercises||[]).find(e=>norm(e.name)===norm(n));if(e)m[norm(n)]={reps:e.reps??'',weight:e.weight??''}});att.exv[cid]=m;
+    const c={};att.cds.forEach(n=>{const e=(x.exercises||[]).find(e=>e.kind==='cardio'&&norm(e.name)===norm(n));const t=e?num(e.secs):null;if(t!=null)c[norm(n)]={m:String(Math.floor(t/60)),s:String(Math.round(t%60))}});att.cv[cid]=c});
   attStep1();
 }
 function attPeople(){
@@ -982,17 +1019,20 @@ function attCount(){const b=document.getElementById('att-next');if(b)b.textConte
 function attStep2(){
   const people=attPeople().filter(c=>att.sel.has(c.id));
   const exHtml=cid=>att.exs.map(n=>{const v=(att.exv[cid]||{})[norm(n)]||{};return `<div class="attex" data-ex="${esc(n)}"><b>${esc(n)}</b><div class="mini"><label>Repeticiones<input data-k="reps" value="${esc(v.reps??'')}" inputmode="numeric" placeholder="—"></label><label>Peso (kg)<input data-k="weight" value="${esc(v.weight!=null&&v.weight!==''?String(v.weight).replace('.',','):'')}" inputmode="decimal" placeholder="—"></label></div></div>`}).join('');
-  openSheet('Notas del entreno',`<p class="muted">Paso 2 de 2 · Ponle a cada uno una nota del 1 al 10. ${att.exs.length?'Apunta también las reps y el peso si quieres. ':''}El comentario es opcional.</p>
+  const cdHtml=cid=>att.cds.map(n=>{const v=(att.cv[cid]||{})[norm(n)]||{};return `<div class="attex attcd" data-cd="${esc(n)}"><b>🏃 ${esc(n)} · tiempo</b><div class="mini"><label>Minutos<input data-k="m" value="${esc(v.m??'')}" inputmode="numeric" placeholder="—"></label><label>Segundos<input data-k="s" value="${esc(v.s??'')}" inputmode="numeric" placeholder="—"></label></div></div>`}).join('');
+  const extra=[att.exs.length?'las reps y el peso':'',att.cds.length?'el tiempo del cardio':''].filter(Boolean).join(' y ');
+  openSheet('Notas del entreno',`<p class="muted">Paso 2 de 2 · Ponle a cada uno una nota del 1 al 10. ${extra?'Apunta también '+extra+' si quieres. ':''}El comentario es opcional.</p>
    <div class="list">${people.map(c=>`<div class="card att-rate" data-cid="${esc(c.id)}"><div class="row" style="gap:12px">${avatar(c)}<b class="ellip" style="min-width:0">${esc(c.name)}</b></div>
      <div class="scores" style="margin-top:10px">${[1,2,3,4,5,6,7,8,9,10].map(n=>`<button type="button" data-act="att-score" data-id="${n}" aria-pressed="${att.score[c.id]===n}">${n}</button>`).join('')}</div>
-     ${exHtml(c.id)}
+     ${exHtml(c.id)}${cdHtml(c.id)}
      <input class="att-note" style="margin-top:8px" value="${esc(att.note[c.id]||'')}" placeholder="Comentario (opcional)" aria-label="Comentario sobre ${esc(c.name)}"></div>`).join('')}</div>
    <button type="submit" class="btn btn-primary btn-big">Guardar asistencia</button>
    <button type="button" class="btn btn-big" data-act="att-back">Atrás</button>`,
   ()=>{attReadRates();saveAtt()},{saveLabel:'Guardar'});
 }
 function attReadRates(){document.querySelectorAll('#sheet .att-rate').forEach(el=>{const cid=el.dataset.cid,sc=el.querySelector('[data-act=att-score][aria-pressed="true"]');att.score[cid]=sc?+sc.dataset.id:null;att.note[cid]=el.querySelector('.att-note').value.trim();
-  const m={};el.querySelectorAll('.attex').forEach(b=>{m[norm(b.dataset.ex)]={reps:b.querySelector('[data-k=reps]').value.trim(),weight:b.querySelector('[data-k=weight]').value.trim()}});att.exv[cid]=m})}
+  const m={};el.querySelectorAll('.attex[data-ex]').forEach(b=>{m[norm(b.dataset.ex)]={reps:b.querySelector('[data-k=reps]').value.trim(),weight:b.querySelector('[data-k=weight]').value.trim()}});att.exv[cid]=m;
+  const c={};el.querySelectorAll('.attcd').forEach(b=>{c[norm(b.dataset.cd)]={m:b.querySelector('[data-k=m]').value.trim(),s:b.querySelector('[data-k=s]').value.trim()}});att.cv[cid]=c})}
 function attFilter(){if(!att)return;const q=nameKey(att.q);let n=0;
   document.querySelectorAll('#att-list [data-act=att-toggle]').forEach(b=>{const sh=b.dataset.shift;const show=(!q||b.dataset.name.includes(q))&&(!att.f||sh===att.f||sh==='ambos');b.hidden=!show;if(show)n++});
   const none=document.getElementById('att-none');if(none){none.style.display=n>0?'none':'';none.textContent=q?'Nadie con ese nombre en este filtro.':'No hay nadie en este horario.'}}
@@ -1000,11 +1040,14 @@ document.addEventListener('input',e=>{if(e.target.id==='nd-name'&&document.getEl
   if(e.target.id==='pd-other'&&e.target.value.trim()&&pdType){pdType=null;document.querySelectorAll('#pd-types button').forEach(b=>b.setAttribute('aria-pressed','false'))}
   if(e.target.id!=='att-q'||!att)return;att.q=e.target.value;attFilter()});
 function attExercises(x,cid){
-  const old=(x&&x.exercises)||[],v=att.exv[cid];
-  if(!att.exs.length||!v)return old;
-  const keys=new Set(att.exs.map(norm));
-  const kept=old.filter(e=>!keys.has(norm(e.name)));
-  const add=[];att.exs.forEach(n=>{const r=v[norm(n)];if(!r)return;const reps=String(r.reps||'').trim(),w=num(r.weight);if(!reps&&w==null)return;add.push({name:n,kind:'ex',sets:'',reps,weight:w,block:0})});
+  const old=(x&&x.exercises)||[],v=att.exv[cid]||{},cv=att.cv[cid];
+  if(!att.exs.length&&!att.cds.length)return old;
+  if(!att.exv[cid]&&!cv)return old;
+  const keys=new Set(att.exs.map(norm)),ckeys=new Set(att.cds.map(norm));
+  const kept=old.filter(e=>e.kind==='cardio'?!(cv&&ckeys.has(norm(e.name))):!(att.exv[cid]&&keys.has(norm(e.name))));
+  const add=[];
+  if(cv)att.cds.forEach(n=>{const r=cv[norm(n)];if(!r)return;const m=num(r.m),sc=num(r.s);if(m==null&&sc==null)return;const t=Math.round((m||0)*60+(sc||0));if(t<=0)return;add.push({name:n,kind:'cardio',secs:t,mins:fmtSecs(t),intensity:'',block:0})});
+  if(att.exv[cid])att.exs.forEach(n=>{const r=v[norm(n)];if(!r)return;const reps=String(r.reps||'').trim(),w=num(r.weight);if(!reps&&w==null)return;add.push({name:n,kind:'ex',sets:'',reps,weight:w,block:0})});
   return [...kept,...add];
 }
 async function saveAtt(){
@@ -1461,6 +1504,9 @@ document.addEventListener('click',async e=>{
     case 'day-name':dayNameForm(id);break;
     case 'day-ex':dayExForm(id);break;
     case 'nd-ex-add':addExIn();break;
+    case 'day-cardio':dayCardioForm(id);break;
+    case 'cd-open':{const b=document.getElementById('cd-box');if(b)b.outerHTML=cardioPick([]);break}
+    case 'cd-pick':a.setAttribute('aria-pressed',String(a.getAttribute('aria-pressed')!=='true'));break;
     case 'nd-ex-rm':a.closest('.exin').remove();break;
     case 'prog-mode':progMode=id;drawProgress(route().id);break;
     case 'att-toggle':{if(!att)break;const on=a.getAttribute('aria-pressed')!=='true';a.setAttribute('aria-pressed',String(on));a.querySelector('.tick').textContent=on?'✓':'';if(on)att.sel.add(id);else att.sel.delete(id);attCount();break}
