@@ -607,7 +607,7 @@ function openDay(ds){
      <button type="button" class="btn btn-big" data-act="plan-day" data-id="${ds}">✏️ Cambiar entrenamiento</button></div>`;
   }else html+=`<p class="muted">${ds>=t?'Todavía no hay nada planificado este día.':'Este día no se apuntó ningún entrenamiento.'}</p>
     <button type="button" class="btn btn-primary btn-big" data-act="plan-day" data-id="${ds}">${ic('plus')} Planificar entrenamiento</button>`;
-  if(ds<=t&&(bs.length||name||sessionsOn(ds).some(x=>x.shift)))html+=attSummary(ds);
+  if(ds<=t)html+=attSummary(ds,true);
   if(ds<=t&&cs.length)html+=`<div class="stack"><span class="label">Clases apuntadas antes</span><div class="list">${cs.map(classCard).join('')}</div></div>`;
   openSheet(title,html,closeSheet,{saveLabel:'Cerrar',info:true});
   reopen=()=>openDay(ds);
@@ -906,13 +906,17 @@ function viewBoard(id){
 const capFirst=t=>t.charAt(0).toUpperCase()+t.slice(1);
 const attOf=(ds,sh)=>sessionsOn(ds).filter(x=>x.shift===sh);
 const byName=(a,b)=>a.name.localeCompare(b.name,'es');
-function attSummary(ds){
+function attSummary(ds,cal){
   const part=(sh,l)=>{const xs=attOf(ds,sh);if(!xs.length)return '';
     return `<div class="card"><span class="row between"><b>${l}</b><span class="chip ok">${xs.length} ${xs.length===1?'persona':'personas'}</span></span>
-     <div class="row" style="gap:6px;margin-top:6px">${xs.map(x=>{const c=byId('clients',x.clientId);return `<button type="button" class="chip acc" style="border:0;min-height:34px" data-act="att-shift" data-id="${ds}|${sh}">${esc(c?c.name.split(' ')[0]:'—')}${x.score?' · '+x.score:''}</button>`}).join('')}</div></div>`};
+     <div class="row" style="gap:6px;margin-top:6px">${xs.map(x=>{const c=byId('clients',x.clientId);return `<button type="button" class="chip acc" style="border:0;min-height:34px" data-act="${cal?'att-cal':'att-shift'}" data-id="${ds}|${sh}">${esc(c?c.name.split(' ')[0]:'—')}${x.score?' · '+x.score:''}</button>`}).join('')}</div></div>`};
   const body=part('manana','Clase de mañana')+part('tarde','Clase de tarde');
+  const n=sh=>attOf(ds,sh).length,eb=(sh,l)=>`<button type="button" class="btn btn-big btn-primary" data-act="att-cal" data-id="${ds}|${sh}" style="justify-content:space-between"><span>${l}</span>${n(sh)?`<span class="chip" style="background:var(--surface);color:var(--accent)">${n(sh)} ✓</span>`:''}</button>`;
+  const btn=cal?`<button type="button" class="btn btn-big" data-act="att-edit" aria-expanded="false">✏️ Editar asistencia</button>
+   <div class="stack" id="att-edit-box" hidden style="gap:10px">${eb('manana','Asistencia de mañana')}${eb('tarde','Asistencia de tarde')}</div>`
+   :`<button type="button" class="btn btn-primary btn-big" data-act="att-menu" data-id="${ds}">${ic('users')} Asistencia a la clase</button>`;
   return `<div class="stack"><span class="label">Asistencia</span>${body||'<p class="small muted">Todavía no se ha pasado asistencia este día.</p>'}
-   <button type="button" class="btn btn-primary btn-big" data-act="att-menu" data-id="${ds}">${ic('users')} Asistencia a la clase</button></div>`;
+   ${btn}</div>`;
 }
 function homeTraining(){
   const t=today(),bs=boardsOn(t),ts=dayTypes(t),tc=ts.length?`<div class="row" style="gap:6px;flex-wrap:wrap">${ts.map(typeChip).join('')}</div>`:'';
@@ -1587,6 +1591,8 @@ document.addEventListener('click',async e=>{
     case 'log-day':trainingDay(id);break;
     case 'training-day':trainingDay(id);break;
     case 'att-menu':attMenu(id);break;
+    case 'att-edit':{const bx=document.getElementById('att-edit-box');if(bx){bx.hidden=false;a.hidden=true;bx.scrollIntoView({behavior:'smooth',block:'nearest'})}break}
+    case 'att-cal':{const [d,sh]=id.split('|');attReturn=()=>openDay(d);attForm(d,sh);break}
     case 'att-shift':{const [d,sh]=id.split('|');attReturn=()=>attMenu(d);attForm(d,sh);break}
     case 'att-home':attReturn=null;attForm(today(),id);break;
     case 'new-day':newDayForm(today());break;
